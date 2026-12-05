@@ -1,19 +1,29 @@
 {
   "private": true,
   "devDependencies": {
-    "es-check": "^6.1.1",
-    "eslint": "^8.6.0",
-    "eslint-config-google": "^0.14.0",
-    "source-map": "0.7.3",
-    "ws": "~0.4.28"
+    "acorn": "^8.19.0",
+    "acorn-import-phases": "^1.0.4",
+    "es-check": "^9.8.1",
+    "oxlint": "^1.89.0",
+    "prettier": "^3.9.10",
+    "rolldown": "^1.2.16",
+    "rollup": "^4.66.0",
+    "source-map": "0.8.0",
+    "terser": "^5.51.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "webpack": "^5.112.2",
+    "webpack-cli": "^7.2.3",
+    "ws": "^8.22.0"
   },
   "dependencies": {
-    "acorn": "^8.7.0",
-    "google-closure-compiler": "20220104.0.0",
-    "html-minifier-terser": "6.1.0",
-    "wasm2c": "1.0.0"
+    "google-closure-compiler": "20261109.0.0",
+    "html-minifier-terser": "7.2.0"
   },
   "scripts": {
-    "lint": "eslint ."
+    "build": "rolldown -c rolldown.config.mjs",
+    "lint": "oxlint",
+    "fmt": "prettier --write '*.{mjs,mts,ts}' 'src/*.mjs' 'tools/*.mjs'",
+    "check": "prettier --check '*.{mjs,mts,ts}' 'src/*.mjs' 'tools/*.mjs'"
   }
 }

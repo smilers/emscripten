@@ -1,23 +1,23 @@
 .. _bind-h:
 
-===========================
-bind.h (under-construction)
-===========================
+======
+bind.h
+======
 
-The C++ APIs in `bind.h <https://github.com/emscripten-core/emscripten/blob/main/system/include/emscripten/bind.h>`_ define
+The C++ APIs in `bind.h`_ define the *Embind* functions, classes and macros
+that are used to expose C++ functions, classes, value types, enums and
+constants to JavaScript.
 
 Guide documentation for this API can be found in :ref:`Embind`.
+
+.. _bind.h: https://github.com/emscripten-core/emscripten/blob/main/system/include/emscripten/bind.h
 
 .. contents:: Table of Contents
     :local:
     :depth: 1
 
-How to use this API
-===================
-
-
 Defines
--------
+=======
 
 
 .. cpp:namespace: emscripten
@@ -91,56 +91,69 @@ select_overload and select_const
 ======================================
 
 
-.. cpp:function:: typename std::add_pointer<Signature>::type select_overload(typename std::add_pointer<Signature>::type fn)
+.. cpp:function:: Signature* select_overload(Signature* fn)
 
    .. code-block:: cpp
 
       // Prototype
       template<typename Signature>
-      typename std::add_pointer<Signature>::type select_overload(typename std::add_pointer<Signature>::type fn)
+      Signature* select_overload(Signature* fn)
 
-   :param typename std\:\:add_pointer<Signature>::type fn
+   Selects a specific overload of an overloaded free function by explicitly
+   specifying its ``Signature`` template argument, e.g.
+   ``select_overload<int(int)>(&foo)``.
 
-.. cpp:function:: typename internal::MemberFunctionType<ClassType, Signature>::type select_overload()
+   :param Signature* fn: Pointer to the function overload to select.
+   :returns: ``fn``, as a pointer to a function of type ``Signature``.
+
+.. cpp:function:: auto select_overload(Signature (ClassType::*fn)) -> decltype(fn)
 
    .. code-block:: cpp
 
       // Prototype
       template<typename Signature, typename ClassType>
-      typename internal::MemberFunctionType<ClassType, Signature>::type select_overload(Signature (ClassType::*fn))
+      auto select_overload(Signature (ClassType::*fn)) -> decltype(fn)
 
-   :param Signature (ClassType::\*fn)
+   Selects a specific overload of an overloaded member function, e.g.
+   ``select_overload<void(int)>(&MyClass::foo)``.
 
-.. cpp:function:: auto select_const()
+   :param Signature (ClassType::\*fn): Pointer to the member function overload to select.
+   :returns: ``fn``, as a pointer to a member function of ``ClassType`` with type ``Signature``.
+
+.. cpp:function:: auto select_const(ReturnType (ClassType::*method)(Args...) const) -> decltype(method)
 
    .. code-block:: cpp
 
       // Prototype
       template<typename ClassType, typename ReturnType, typename... Args>
-      auto select_const(ReturnType (ClassType::*method)(Args...) const)
+      auto select_const(ReturnType (ClassType::*method)(Args...) const) -> decltype(method)
 
-   :param ReturnType (ClassType::\*method)(Args...) const
+   Selects the ``const`` overload of a member function that has both
+   ``const`` and non-``const`` overloads with the same parameters.
+
+   :param ReturnType (ClassType::\*method)(Args...) const: Pointer to the ``const`` member function to select.
+   :returns: ``method``.
 
 
-.. cpp:function:: typename internal::CalculateLambdaSignature<LambdaType>::type optional_override(const LambdaType& fp)
+.. cpp:function:: internal::LambdaSignature<LambdaType>* optional_override(const LambdaType& fp)
 
    .. code-block:: cpp
 
       // Prototype
       template<typename LambdaType>
-      typename internal::CalculateLambdaSignature<LambdaType>::type optional_override(const LambdaType& fp)
+      internal::LambdaSignature<LambdaType>* optional_override(const LambdaType& fp)
 
-   :param const LambdaType& fp
+   Converts a captureless lambda into a plain function pointer, so that it can
+   be passed to functions such as :cpp:func:`function` or
+   :cpp:func:`class_::function`. ``internal::LambdaSignature<LambdaType>`` is
+   the function type of the lambda's ``operator()`` (see `bind.h`_).
+
+   :param const LambdaType& fp: A captureless lambda.
+   :returns: ``fp``, converted to a function pointer.
 
 
 Functions
-=============
-
-.. cpp:function:: void* __getDynamicPointerType(void* p)
-
-
-   :param void* p
-
+=========
 
 .. cpp:function:: void function()
 
@@ -192,7 +205,7 @@ Value tuples
 
       Constructor.
 
-      :param const char* name
+      :param const char* name:
 
 
    .. cpp:function:: ~value_array()
@@ -207,13 +220,13 @@ Value tuples
 
    .. cpp:function:: value_array& element(Getter getter, Setter setter)
 
-      :param Getter getter. Note that ``Getter`` is a typename (templated type).
-      :param Setter setter. Note that ``Setter`` is a typename (templated type).
+      :param Getter getter: Note that ``Getter`` is a typename (templated type).
+      :param Setter setter: Note that ``Setter`` is a typename (templated type).
 
 
    .. cpp:function:: value_array& element(index<Index>)
 
-      :param index<Index>:Note that ``Index`` is an integer template parameter.
+      :param index<Index>: Note that ``Index`` is an integer template parameter.
 
 
 
@@ -233,7 +246,7 @@ Value structs
 
       Constructor.
 
-      :param const char* name
+      :param const char* name:
 
 
    .. cpp:function:: ~value_object()
@@ -243,22 +256,22 @@ Value structs
 
    .. cpp:function:: value_object& field(const char* fieldName, FieldType InstanceType::*field)
 
-      :param const char* fieldName.
-      :param FieldType InstanceType\:\:\*field.
+      :param const char* fieldName:
+      :param FieldType InstanceType\:\:\*field:
 
 
 
    .. cpp:function:: value_object& field(const char* fieldName, Getter getter, Setter setter)
 
-      :param const char* fieldName.
-      :param Getter getter. Note that ``Getter`` is a typename (templated type).
-      :param Setter setter. Note that ``Setter`` is a typename (templated type).
+      :param const char* fieldName:
+      :param Getter getter: Note that ``Getter`` is a typename (templated type).
+      :param Setter setter: Note that ``Setter`` is a typename (templated type).
 
 
    .. cpp:function:: value_object& field(const char* fieldName, index<Index>)
 
-      :param const char* fieldName.
-      :param index<Index>. Note that ``Index`` is an integer template parameter.
+      :param const char* fieldName:
+      :param index<Index>: Note that ``Index`` is an integer template parameter.
 
 
 Smart pointers
@@ -278,7 +291,7 @@ Smart pointers
 
    .. cpp:function:: static void* share(void* v)
 
-      :param void* v
+      :param void* v:
 
 
    .. cpp:function:: static PointerType* construct_null()
@@ -331,7 +344,7 @@ Smart pointers
 
    .. cpp:function:: static element_type* get(const PointerType& ptr)
 
-      :param const PointerType& ptr
+      :param const PointerType& ptr:
 
    .. cpp:function:: static sharing_policy get_sharing_policy()
 
@@ -375,7 +388,7 @@ Classes
 
       Constructor.
 
-      :param val&& wrapped
+      :param val&& wrapped:
       :param Args&&... args: Note that ``Args`` is a typename (templated type).
 
 
@@ -388,14 +401,14 @@ Classes
 
       Constructor.
 
-      :param const char* name
+      :param const char* name:
       :param Args&&... args: Note that ``Args`` is a typename (templated type).
       :returns: Note that ``ReturnType`` is a typename (templated type).
 
 
 .. cpp:function:: EMSCRIPTEN_WRAPPER(T)
 
-   :param T
+   :param T:
 
 
 .. cpp:type:: base
@@ -448,7 +461,7 @@ Classes
          template<typename From, typename To>
          static To* convertPointer(From* ptr)
 
-      :param From* ptr
+      :param From* ptr:
 
 
 
@@ -460,7 +473,7 @@ Classes
 
       .. cpp:type:: type
 
-         This is a typdef to the parent struct typename parameter ``InputType``.
+         This is a typedef to the parent struct typename parameter ``InputType``.
 
 
 .. cpp:type:: constructor
@@ -483,11 +496,10 @@ Classes
       A typedef of ``BaseSpecifier`` (a typename for the class).
 
 
-   .. cpp:type:: HELPNEEDEDHERE
+   .. cpp:function:: class_() = delete
 
-      ::
-
-         class_() = delete;
+      The default constructor is deleted: a ``class_`` must always be
+      constructed with a name (see below).
 
 
    .. cpp:function:: explicit class_(const char* name)
@@ -500,7 +512,7 @@ Classes
 
       Constructor.
 
-      :param const char* name
+      :param const char* name:
 
 
    .. cpp:function:: const class_& smart_ptr(const char* name) const
@@ -511,7 +523,7 @@ Classes
          template<typename PointerType>
          EMSCRIPTEN_ALWAYS_INLINE const class_& smart_ptr(const char* name) const
 
-      :param const char* name.
+      :param const char* name:
       :returns: |class_-function-returns|
 
 
@@ -558,7 +570,7 @@ Classes
       See :ref:`embind-external-constructors` for more information.
 
 
-      :param Callable callable Note that ``Callable`` may be either a member function pointer, function pointer, ``std::function`` or function object.
+      :param Callable callable: Note that ``Callable`` may be either a member function pointer, function pointer, ``std::function`` or function object.
       :param Policies... policies: |policies-argument|
       :returns: |class_-function-returns|
 
@@ -571,8 +583,8 @@ Classes
          template<typename SmartPtr, typename... Args, typename... Policies>
          EMSCRIPTEN_ALWAYS_INLINE const class_& smart_ptr_constructor(const char* smartPtrName, SmartPtr (*factory)(Args...), Policies...) const
 
-      :param const char* smartPtrName
-      :param SmartPtr (\*factory)(Args...)
+      :param const char* smartPtrName:
+      :param SmartPtr (\*factory)(Args...):
       :param Policies... policies: |policies-argument|
       :returns: |class_-function-returns|
 
@@ -589,9 +601,9 @@ Classes
            ::emscripten::constructor<ConstructorArgs...> = ::emscripten::constructor<>()
          ) const
 
-      :param const char* wrapperClassName
-      :param const char* pointerName
-      :param emscripten\:\:constructor<ConstructorArgs...> constructor)
+      :param const char* wrapperClassName:
+      :param const char* pointerName:
+      :param emscripten\:\:constructor<ConstructorArgs...> constructor):
       :returns: |class_-function-returns|
 
 
@@ -606,8 +618,8 @@ Classes
            ::emscripten::constructor<ConstructorArgs...> constructor = ::emscripten::constructor<>()
          ) const
 
-      :param const char* wrapperClassName
-      :param \:\:emscripten\:\:constructor<ConstructorArgs...> constructor)
+      :param const char* wrapperClassName:
+      :param \:\:emscripten\:\:constructor<ConstructorArgs...> constructor):
 
       :returns: |class_-function-returns|
 
@@ -642,10 +654,42 @@ Classes
              .function<val(const MyClass&)>("myFunctor", std::bind(&my_functor_taking_this, _1));
 
 
-      :param const char* methodName
-      :param Callable callable Note that ``Callable`` may be either a member function pointer, function pointer, ``std::function`` or function object.
+      :param const char* methodName:
+      :param Callable callable: Note that ``Callable`` may be either a member function pointer, function pointer, ``std::function`` or function object.
       :param typename... Policies: |policies-argument|
       :returns: |class_-function-returns|
+
+   .. cpp:function:: const class_& iterable() const
+
+      .. code-block:: cpp
+
+         // prototype
+         template<typename ElementType>
+         EMSCRIPTEN_ALWAYS_INLINE const class_& iterable(const char* sizeMethodName, const char* getMethodName) const
+
+      Makes a bound class iterable in JavaScript by installing ``Symbol.iterator``.
+      This enables use with ``for...of`` loops, ``Array.from()``, and spread syntax.
+
+      :tparam ElementType: The type of elements yielded by the iterator.
+
+      :param sizeMethodName: Name of the bound method that returns the number of elements.
+
+      :param getMethodName: Name of the bound method that retrieves an element by index.
+
+      :returns: |class_-function-returns|
+
+      .. code-block:: cpp
+
+         class_<MyContainer>("MyContainer")
+            .function("size", &MyContainer::size)
+            .function("get", &MyContainer::get)
+            .iterable<int>("size", "get");
+
+      .. code-block:: javascript
+
+         const container = new Module.MyContainer();
+         for (const item of container) { /* ... */ }
+         const arr = Array.from(container);
 
 
    .. cpp:function:: const class_& property() const
@@ -656,8 +700,8 @@ Classes
          template<typename FieldType, typename = typename std::enable_if<!std::is_function<FieldType>::value>::type>
          EMSCRIPTEN_ALWAYS_INLINE const class_& property(const char* fieldName, const FieldType ClassType::*field) const
 
-      :param const char* fieldName
-      :param const FieldType ClassType\:\:\*field
+      :param const char* fieldName:
+      :param const FieldType ClassType\:\:\*field:
 
       :returns: |class_-function-returns|
 
@@ -670,8 +714,8 @@ Classes
          template<typename FieldType, typename = typename std::enable_if<!std::is_function<FieldType>::value>::type>
          EMSCRIPTEN_ALWAYS_INLINE const class_& property(const char* fieldName, FieldType ClassType::*field) const
 
-      :param const char* fieldName
-      :param FieldType ClassType\:\:\*field
+      :param const char* fieldName:
+      :param FieldType ClassType\:\:\*field:
 
       :returns: |class_-function-returns|
 
@@ -690,8 +734,8 @@ Classes
       ``Getter`` is a function object, the property type must be specified as a template parameter as it cannot be deduced,
       e.g.: ``myClass.property<int>("myIntProperty", MyIntGetterFunctor());``
 
-      :param const char* fieldName
-      :param Getter getter Note that ``Getter`` is a function template typename.
+      :param const char* fieldName:
+      :param Getter getter: Note that ``Getter`` is a function template typename.
       :returns: |class_-function-returns|
 
 
@@ -710,7 +754,7 @@ Classes
       property type must be specified as a template parameter as it cannot be deduced, e.g.:
       ``myClass.property<int>("myIntProperty", MyIntGetterFunctor(), MyIntSetterFunctor());``
 
-      :param const char* fieldName
+      :param const char* fieldName:
       :param Getter getter: Note that ``Getter`` is a function template typename.
       :param Setter setter: Note that ``Setter`` is a function template typename.
       :returns: |class_-function-returns|
@@ -733,8 +777,8 @@ Classes
       A method name specified in the human-readable well-known symbol format (e.g., ``@@species``)
       is bound using the named ``Symbol`` for JavaScript (e.g., ``Symbol.species``).
 
-      :param const char* methodName
-      :param ReturnType (\*classMethod)(Args...)
+      :param const char* methodName:
+      :param ReturnType (\*classMethod)(Args...):
       :param Policies...: |policies-argument|
       :returns: |class_-function-returns|
 
@@ -746,8 +790,8 @@ Classes
          template<typename FieldType>
          EMSCRIPTEN_ALWAYS_INLINE const class_& property(const char* fieldName, FieldType *field) const
 
-      :param const char* fieldNam
-      :param FieldType ClassType\:\:\*field
+      :param const char* fieldName:
+      :param FieldType ClassType\:\:\*field:
 
       :returns: |class_-function-returns|
 
@@ -768,7 +812,7 @@ Vectors
 
    A function to register a ``std::vector<T>``.
 
-   :param const char* name
+   :param const char* name:
 
 
 Maps
@@ -784,7 +828,7 @@ Maps
 
    A function to register a ``std::map<K, V>``.
 
-   :param const char* name
+   :param const char* name:
 
 
 
@@ -810,20 +854,34 @@ Enums
       A typedef of ``EnumType`` (a typename for the class).
 
 
-   .. cpp:function::  enum_(const char* name)
+   .. cpp:function::  enum_(const char* name, enum_value_type valueType = enum_value_type::object)
 
       Constructor.
 
-      :param const char* name
+      :param const char* name: Name of the enum in JavaScript.
+      :param enum_value_type valueType:
+          Determines how the enumerated values are represented in JavaScript.
 
+          Possible values:
+
+          - ``enum_value_type::object`` (default):
+            Values are JavaScript objects with a ``.value`` field.
+
+          - ``enum_value_type::number``:
+            Values are plain numbers matching their corresponding C++ values.
+
+          - ``enum_value_type::string``:
+            Values are strings containing their name.
 
    .. cpp:function::  enum_& value(const char* name, EnumType value)
 
       Registers an enum value.
 
       :param const char* name: The name of the enumerated value.
-      :param EnumType value: The type of the enumerated value.
-      :returns: A reference to the current object. This allows chaining of multiple enum values in the :cpp:func:`EMSCRIPTEN_BINDINGS` block.
+      :param EnumType value: The enumerated value.
+      :returns: A reference to the current object. This allows chaining of
+                multiple enum values in the :cpp:func:`EMSCRIPTEN_BINDINGS`
+                block.
 
 
 

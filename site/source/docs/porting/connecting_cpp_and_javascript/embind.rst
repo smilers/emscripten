@@ -9,10 +9,13 @@ that the compiled code can be used in a natural way by "normal"
 JavaScript. *Embind* also supports :ref:`calling JavaScript classes
 from C++ <embind-val-guide>`.
 
-Embind has support for binding most C++ constructs, including those
-introduced in C++11 and C++14. Its only significant limitation is
-that it does not currently support :ref:`raw pointers with complicated
-lifetime semantics <embind-raw-pointers>`.
+Embind has support for binding most C++11, C++14 and C++17 constructs (such
+as ``std::optional``). Its only significant limitation is that it does not
+currently support :ref:`raw pointers with complicated lifetime semantics
+<embind-raw-pointers>`.
+
+.. note:: *Embind* requires C++17 or newer since Emscripten 4.0.20. This is
+   the compiler's default language standard.
 
 This article shows how to use :cpp:func:`EMSCRIPTEN_BINDINGS` blocks to
 create bindings for functions, classes, value types, pointers (including
@@ -54,7 +57,7 @@ the simple C++ ``lerp()`` :cpp:func:`function` to JavaScript.
     }
 
 To compile the above example using *embind*, we invoke *emcc* with the
-:ref:`bind <emcc-bind>` option::
+``-lembind`` option, which links in the *embind* library::
 
    emcc -lembind -o quick_example.js quick_example.cpp
 
@@ -89,12 +92,10 @@ object.
 .. important:: Always access objects through the :ref:`module` object, as
    shown above.
 
-   While the objects are also available in the global namespace by default,
-   there are cases where they will not be (for example, if you use the
-   :term:`closure compiler` to minify code or wrap compiled code in a
-   function to avoid polluting the global namespace). You can of course
-   use whatever name you like for the module by assigning it to a new
-   variable: ``var MyModuleName = Module;``.
+   *Embind* does not add the bound symbols to the global namespace, so e.g.
+   calling ``lerp()`` directly instead of ``Module.lerp()`` will not work.
+   You can of course use whatever name you like for the module by assigning
+   it to a new variable: ``var MyModuleName = Module;``.
 
 Binding libraries
 =================
@@ -146,6 +147,7 @@ For example:
        .constructor<int, std::string>()
        .function("incrementX", &MyClass::incrementX)
        .property("x", &MyClass::getX, &MyClass::setX)
+       .property("x_readonly", &MyClass::getX)
        .class_function("getStringFromInstance", &MyClass::getStringFromInstance)
        ;
    }
@@ -202,16 +204,7 @@ to enable the closure compiler.
 Memory management
 =================
 
-JavaScript only gained support for `finalizers`_ in ECMAScript 2021, or ECMA-262
-Edition 12. The new API is called `FinalizationRegistry`_ and it still does not
-offer any guarantees that the provided finalization callback will be called.
-Embind uses this for cleanup if available, but only for smart pointers,
-and only as a last resort.
-
-.. warning:: It is strongly recommended that JavaScript code explicitly deletes
-    any C++ object handles it has received.
-
-The :js:func:`delete()` JavaScript method is provided to manually signal that
+The ``delete()`` JavaScript method is provided to manually signal that
 a C++ object is no longer needed and can be deleted:
 
 .. code:: javascript
@@ -225,7 +218,8 @@ a C++ object is no longer needed and can be deleted:
     y.delete();
 
 .. note:: Both C++ objects constructed from the JavaScript side as well as
-    those returned from C++ methods must be explicitly deleted.
+    those returned from C++ methods must be explicitly deleted, unless a
+    ``reference`` return value policy is used (see below).
 
 
 .. tip:: The ``try`` … ``finally`` JavaScript construct can be used to guarantee
@@ -247,6 +241,40 @@ a C++ object is no longer needed and can be deleted:
         }
     }
 
+Automatic memory management
+---------------------------
+
+Embind integrates with the `Explicit Resource Management`_ proposal.
+
+It allows to automatically delete short-lived C++ objects at the end of the
+scope when they're declared with a `using` keyword:
+
+.. code:: javascript
+
+    using x = new Module.MyClass;
+    x.method();
+
+Embind registers ``delete()`` as the ``[Symbol.dispose]()`` method of each
+bound class, but only if ``Symbol.dispose`` is defined by the JavaScript
+runtime. Native support for the ``using`` keyword varies between JavaScript
+engines; see the `browser compatibility table`_ on MDN for current status. In
+environments without native support, code can be transpiled with tools such as
+Babel or TypeScript, provided that a ``Symbol.dispose`` polyfill is loaded
+before the Emscripten module JavaScript is loaded.
+
+Embind also supports `finalizers`_, which were added in ECMAScript 2021 under a
+`FinalizationRegistry`_ API. Unlike the `using` keyword, finalizers are not
+guaranteed to be called, and even if they are, there are no guarantees about
+their timing or order of execution, which makes them unsuitable for general
+RAII-style resource management.
+
+Embind uses it for cleanup if available, but only for smart pointers, and only
+as a last resort.
+
+.. warning:: It is strongly recommended that JavaScript code explicitly deletes
+    any C++ object handles it has received.
+
+
 Cloning and Reference Counting
 ------------------------------
 
@@ -254,13 +282,13 @@ There are situations in which multiple long-lived portions of the
 JavaScript codebase need to hold on to the same C++ object for different
 amounts of time.
 
-To accomodate that use case, Emscripten provides a `reference counting`_
+To accommodate that use case, Emscripten provides a `reference counting`_
 mechanism in which multiple handles can be produced for the same underlying
 C++ object. Only when all handles have been deleted does the object get
 destroyed.
 
-The :js:func:`clone()` JavaScript method returns a new handle. It must
-eventually also be disposed with :js:func:`delete()`:
+The ``clone()`` JavaScript method returns a new handle. It must
+eventually also be disposed with ``delete()``:
 
 .. code:: javascript
 
@@ -278,6 +306,35 @@ eventually also be disposed with :js:func:`delete()`:
 
     // (after 3000ms) refCount = 1
     // (after 5000ms) refCount = 0 -> object is deleted
+
+Other handle methods
+--------------------
+
+In addition to ``delete()`` and ``clone()``, every C++ object handle provides
+the following JavaScript methods:
+
+- ``isDeleted()`` returns ``true`` if this handle has already been deleted.
+- ``isAliasOf(other)`` returns ``true`` if ``other`` is a handle to the same
+  underlying C++ object (for example, a handle produced by ``clone()``, or a
+  handle to the same object through a base class).
+- ``deleteLater()`` schedules the handle to be deleted at a later time, and
+  returns the handle. Pending deletions are processed by the
+  ``flushPendingDeletes()`` function. To have the queue flushed automatically,
+  register a delay function with ``setDelayFunction(fn)``: when the first
+  handle is queued, *embind* calls ``fn(flushPendingDeletes)``, and ``fn`` is
+  expected to arrange for its argument to be called later.
+
+``flushPendingDeletes`` and ``setDelayFunction`` are not exported on the
+``Module`` object by default. Add them to :ref:`EXPORTED_RUNTIME_METHODS`
+to use them:
+
+.. code:: javascript
+
+    // Build with -sEXPORTED_RUNTIME_METHODS=setDelayFunction,flushPendingDeletes
+    Module.setDelayFunction((flush) => setTimeout(flush, 0));
+
+    var x = new Module.MyClass;
+    x.deleteLater(); // x will be deleted on the next event loop iteration.
 
 Value types
 ===========
@@ -319,12 +376,12 @@ Consider the example below:
             .field("age", &PersonRecord::age)
             ;
 
-	value_object<ArrayInStruct>("ArrayInStruct")
+        value_object<ArrayInStruct>("ArrayInStruct")
             .field("field", &ArrayInStruct::field) // Need to register the array type
             ;
 
-	// Register std::array<int, 2> because ArrayInStruct::field is interpreted as such
-	value_array<std::array<int, 2>>("array_int_2")
+        // Register std::array<int, 2> because ArrayInStruct::field is interpreted as such
+        value_array<std::array<int, 2>>("array_int_2")
             .element(index<0>())
             .element(index<1>())
             ;
@@ -339,9 +396,74 @@ The JavaScript code does not need to worry about lifetime management.
     var person = Module.findPersonAtLocation([10.2, 156.5]);
     console.log('Found someone! Their name is ' + person.name + ' and they are ' + person.age + ' years old');
 
+.. note::
+    It is not recommended to use fields that correspond to regular C++ binding
+    (such as ``class_<T>``) since those properties will obey the normal lifetime
+    rules of their bound type and may require explicit cleanup in JavaScript.
+    See :ref:`Object Ownership <embind-object-ownership>` for more details.
 
 Advanced class concepts
 =======================
+
+.. _embind-object-ownership:
+
+Object Ownership
+----------------
+
+JavaScript and C++ have very different memory models which can lead to it being
+unclear which language owns and is responsible for deleting an object when it
+moves between languages. To make object ownership more explicit, *embind*
+supports smart pointers and return value policies. Return value
+policies dictate what happens to a C++ object when it is returned to JavaScript.
+
+To use a return value policy, pass the desired policy into function, method, or
+property bindings. For example:
+
+.. code:: cpp
+
+    EMSCRIPTEN_BINDINGS(module) {
+      function("createData", &createData, return_value_policy::take_ownership());
+    }
+
+Embind supports three return value policies that behave differently depending
+on the return type of the function. The policies work as follows:
+
+* *default (no argument)* - For return by value and reference a new object will be allocated using the
+  object's copy constructor. JS then owns the object and is responsible for deleting it. Returning a
+  pointer is not allowed by default (use an explicit policy below).
+* ``return_value_policy::take_ownership`` - Ownership is transferred to JS.
+* ``return_value_policy::reference`` - Reference an existing object but do not take
+  ownership. Care must be taken to not delete the object while it is still in use in JS.
+
+More details below:
+
++--------------------+-------------+---------------------------------------------------------------+
+| Return Type        | Constructor | Cleanup                                                       |
++====================+=============+===============================================================+
+| **default**                                                                                      |
++--------------------+-------------+---------------------------------------------------------------+
+| Value (``T``)      | copy        | JS must delete the copied object.                             |
++--------------------+-------------+---------------------------------------------------------------+
+| Reference (``T&``) | copy        | JS must delete the copied object.                             |
++--------------------+-------------+---------------------------------------------------------------+
+| Pointer (``T*``)   | n/a         | Pointers must explicitly use a return policy.                 |
++--------------------+-------------+---------------------------------------------------------------+
+| **take_ownership**                                                                               |
++--------------------+-------------+---------------------------------------------------------------+
+| Value (``T``)      | move        | JS must delete the moved object.                              |
++--------------------+-------------+---------------------------------------------------------------+
+| Reference (``T&``) | move        | JS must delete the moved object.                              |
++--------------------+-------------+---------------------------------------------------------------+
+| Pointer (``T*``)   | none        | JS must delete the object.                                    |
++--------------------+-------------+---------------------------------------------------------------+
+| **reference**                                                                                    |
++--------------------+-------------+---------------------------------------------------------------+
+| Value (``T``)      | n/a         | Reference to a value is not allowed.                          |
++--------------------+-------------+---------------------------------------------------------------+
+| Reference (``T&``) | none        | C++ must delete the object.                                   |
++--------------------+-------------+---------------------------------------------------------------+
+| Pointer (``T*``)   | none        | C++ must delete the object.                                   |
++--------------------+-------------+---------------------------------------------------------------+
 
 .. _embind-raw-pointers:
 
@@ -349,7 +471,10 @@ Raw pointers
 ------------
 
 Because raw pointers have unclear lifetime semantics, *embind* requires
-their use to be marked with :cpp:type:`allow_raw_pointers`.
+their use to be marked with either :cpp:type:`allow_raw_pointers` or with a
+``return_value_policy``. If the function returns a pointer it is
+recommended to use a ``return_value_policy`` instead of the general
+:cpp:type:`allow_raw_pointers`.
 
 For example:
 
@@ -357,17 +482,19 @@ For example:
 
     class C {};
     C* passThrough(C* ptr) { return ptr; }
+    C* createC() { return new C(); }
     EMSCRIPTEN_BINDINGS(raw_pointers) {
         class_<C>("C");
         function("passThrough", &passThrough, allow_raw_pointers());
+        function("createC", &createC, return_value_policy::take_ownership());
     }
 
 .. note::
 
-   Currently the markup serves only to allow raw pointer use, and
-   show that you've thought about the use of the raw pointers. Eventually
-   we hope to implement `Boost.Python-like raw pointer policies`_ for
-   managing object ownership.
+   Currently allow_raw_pointers for pointer arguments only serves to allow raw
+   pointer use, and show that you've thought about the use of the raw pointers.
+   Eventually we hope to implement `Boost.Python-like raw pointer policies`_ for
+   managing object ownership of arguments as well.
 
 .. _embind-external-constructors:
 
@@ -403,6 +530,7 @@ themselves using a factory function. For example:
 .. code:: cpp
 
    class MyClass {
+   public:
      virtual void someFunction() = 0;
    };
    MyClass* makeMyClass(int, float); //Factory function.
@@ -417,7 +545,7 @@ themselves using a factory function. For example:
 The two constructors present *exactly the same interface* for constructing
 the object in JavaScript. Continuing the example above:
 
-.. code-block:: cpp
+.. code-block:: javascript
 
    var instance = new MyClass(10, 15.5);
    // instance is backed by a raw pointer to a MyClass in the Emscripten heap
@@ -526,6 +654,7 @@ implemented in JavaScript.
 .. code:: cpp
 
     struct Interface {
+        virtual ~Interface() {}
         virtual void invoke(const std::string& str) = 0;
     };
 
@@ -653,7 +782,7 @@ If a C++ class is polymorphic (that is, it has a virtual method), then
 
 .. code:: cpp
 
-    class Base { virtual ~Base() {} }; // the virtual makes Base and Derived polymorphic
+    class Base { public: virtual ~Base() {} }; // the virtual makes Base and Derived polymorphic
     class Derived : public Base {};
     Base* getDerivedInstance() {
         return new Derived;
@@ -670,6 +799,46 @@ are available.
 
 .. note:: *Embind* must understand the fully-derived type for automatic
    downcasting to work.
+
+.. note:: *Embind* does not support this unless RTTI is enabled.
+
+Iterable classes
+----------------
+
+Bound classes that provide a size method and an element accessor method
+can be made iterable in JavaScript with :cpp:func:`class_::iterable`. The
+template argument is the element type, and the arguments name the two bound
+methods to use. This adds a ``[Symbol.iterator]`` method to the JavaScript
+prototype, so instances can be used with ``for...of``, ``Array.from()`` and
+the spread syntax:
+
+.. code:: cpp
+
+    class IntList {
+    public:
+      size_t size() const;
+      int at(size_t index) const;
+    };
+
+    EMSCRIPTEN_BINDINGS(iterable_example) {
+      class_<IntList>("IntList")
+        .constructor<>()
+        .function("size", &IntList::size)
+        .function("at", &IntList::at)
+        .iterable<int>("size", "at");
+    }
+
+.. code:: javascript
+
+    var list = new Module.IntList;
+    for (var value of list) {
+      console.log(value);
+    }
+    var array = Array.from(list);
+    list.delete();
+
+Vectors registered with :cpp:func:`register_vector` are iterable in the same
+way.
 
 
 Overloaded functions
@@ -688,13 +857,31 @@ the appropriate signature.
         void foo(float f) const;
     };
 
-    EMSCRIPTEN_BINDING(overloads) {
+    EMSCRIPTEN_BINDINGS(overloads) {
         class_<HasOverloadedMethods>("HasOverloadedMethods")
             .function("foo", select_overload<void()>(&HasOverloadedMethods::foo))
             .function("foo_int", select_overload<void(int)>(&HasOverloadedMethods::foo))
             .function("foo_float", select_overload<void(float)const>(&HasOverloadedMethods::foo))
             ;
     }
+
+Asynchronous functions
+======================
+
+When building with :ref:`JSPI <asyncify section>`, a bound function or method
+that may suspend (for example by calling ``emscripten_sleep()`` or
+``val::await()``) must be marked with the ``emscripten::async()`` policy. The
+function then returns a ``Promise`` to JavaScript:
+
+.. code:: cpp
+
+    EMSCRIPTEN_BINDINGS(async_example) {
+      function("delayAndReturn", &delayAndReturn, emscripten::async());
+    }
+
+The ``async()`` policy is only supported with JSPI. With ``-sASYNCIFY``, do
+not use it: a bound function instead returns a ``Promise`` only if it actually
+suspended. See :ref:`asyncify_embind` for details.
 
 .. _embind-enums:
 
@@ -735,6 +922,88 @@ type.
     Module.OldStyle.ONE;
     Module.NewStyle.TWO;
 
+
+You can control how C++ enums are exposed to JavaScript by specifying
+``enum_value_type`` when registering the enum.
+
+By default, enums use ``enum_value_type::object``. Enum values are bound
+as JavaScript objects with a ``value`` property containing the underlying
+C++ integer.
+
+.. code:: cpp
+
+    enum class Enum { ONE, TWO };
+
+    EMSCRIPTEN_BINDINGS(my_enum_example) {
+        enum_<Enum>("ObjectEnum", enum_value_type::object)
+            .value("ONE", Enum::ONE)
+            .value("TWO", Enum::TWO);
+    }
+
+.. code:: javascript
+
+    Module.ObjectEnum.ONE.value === 0;
+    Module.ObjectEnum.TWO.value === 1;
+
+Alternatively, you can use:
+
+- ``enum_value_type::number``: Enum values are bound directly as JavaScript numbers matching their C++
+  integer values.
+
+.. code:: cpp
+
+    EMSCRIPTEN_BINDINGS(my_enum_example) {
+        enum_<Enum>("NumberEnum", enum_value_type::number)
+            .value("ONE", Enum::ONE)
+            .value("TWO", Enum::TWO);
+    }
+
+.. code:: javascript
+
+    Module.NumberEnum.ONE === 0;
+    Module.NumberEnum.TWO === 1;
+
+- ``enum_value_type::string``: Enum values are bound as JavaScript strings containing their name.
+
+.. code:: cpp
+
+    EMSCRIPTEN_BINDINGS(my_enum_example) {
+        enum_<Enum>("StringEnum", enum_value_type::string)
+            .value("ONE", Enum::ONE)
+            .value("TWO", Enum::TWO);
+    }
+
+.. code:: javascript
+
+    Module.StringEnum.ONE === "ONE";
+    Module.StringEnum.TWO === "TWO";
+
+Regardless of the ``enum_value_type`` used, enum values can always be used as
+arguments to functions expecting the enum type.
+
+.. code:: cpp
+
+    void takesEnum(Enum e);
+
+    EMSCRIPTEN_BINDINGS(my_enum_example) {
+        function("takesEnum", &takesEnum);
+    }
+
+.. code:: javascript
+
+    // enum_value_type::object
+    Module.takesEnum(Module.ObjectEnum.ONE);
+
+    // enum_value_type::number
+    Module.takesEnum(Module.NumberEnum.ONE);
+    // OR
+    Module.takesEnum(0);
+
+    // enum_value_type::string
+    Module.takesEnum(Module.StringEnum.ONE);
+    // OR
+    Module.takesEnum("ONE");
+
 .. _embind-constants:
 
 Constants
@@ -750,6 +1019,77 @@ To expose a C++ :cpp:func:`constant` to JavaScript, simply write:
 
 ``SOME_CONSTANT`` can have any type known to *embind*.
 
+
+Class Properties
+================
+
+.. warning:: By default (when no :ref:`return value policy
+    <embind-object-ownership>` is specified) ``property()`` bindings to objects
+    return a copy of the object, which can very easily lead to memory leaks
+    since each access to the property will create a new object that must be
+    deleted. Alternatively, use ``return_value_policy::reference``, so a new
+    object is not allocated and changes to the object will be reflected in the
+    original object.
+
+Class properties can be defined several ways as seen below.
+
+.. code:: cpp
+
+    struct Point {
+        float x;
+        float y;
+    };
+
+    struct Person {
+        Point location;
+        Point getLocation() const { // Note: const is required on getters
+            return location;
+        }
+        void setLocation(Point p) {
+            location = p;
+        }
+    };
+
+    EMSCRIPTEN_BINDINGS(xxx) {
+        class_<Person>("Person")
+            .constructor<>()
+            // Bind directly to a class member with automatically generated getters/setters using a
+            // reference return policy so the object does not need to be deleted from JS.
+            .property("location", &Person::location, return_value_policy::reference())
+            // Same as above, but this will return a copy and the object must be deleted or it will
+            // leak!
+            .property("locationCopy", &Person::location)
+            // Bind using only a getter method for read only access. getLocation() returns
+            // by value, so return_value_policy::reference() cannot be used here and each
+            // access returns a copy that must be deleted.
+            .property("readOnlyLocation", &Person::getLocation)
+            // Bind using a getter and setter method. This also returns a copy.
+            .property("getterAndSetterLocation", &Person::getLocation, &Person::setLocation);
+        class_<Point>("Point")
+            .property("x", &Point::x)
+            .property("y", &Point::y);
+    }
+
+    int main() {
+        EM_ASM(
+            let person = new Module.Person();
+            person.location.x = 42;
+            console.log(person.location.x); // 42
+            let locationCopy = person.locationCopy;
+            // This is a copy so the original person's location will not be updated.
+            locationCopy.x = 99;
+            console.log(locationCopy.x); // 99
+            // Important: delete any copies!
+            locationCopy.delete();
+            let readOnlyLocation = person.readOnlyLocation;
+            console.log(readOnlyLocation.x); // 42
+            readOnlyLocation.delete();
+            let getterAndSetterLocation = person.getterAndSetterLocation;
+            console.log(getterAndSetterLocation.x); // 42
+            getterAndSetterLocation.delete();
+            person.delete();
+        );
+    }
 
 .. _embind-memory-view:
 
@@ -792,8 +1132,25 @@ The calling JavaScript code will receive a typed array view into the emscripten 
    xhr.open('POST', /* ... */);
    xhr.send(myUint8Array);
 
-The typed array view will be of the appropriate matching type, such as Uint8Array
+The typed array view will be of the appropriate matching type, such as ``Uint8Array``
 for an ``unsigned char`` array or pointer.
+
+To expose an unsigned byte buffer as a ``Uint8ClampedArray`` (for example, to
+pass pixel data directly to ``new ImageData(clampedView, width, height)``
+without copying), use ``clamped_memory_view``:
+
+.. code:: cpp
+
+    val getClampedBytes() {
+        return val(clamped_memory_view(bufferLength, byteBuffer));
+    }
+
+.. note::
+   When building with pthreads (``-pthread`` / ``SharedArrayBuffer``), the HTML
+   specification forbids constructing ``new ImageData(clampedArray, width, height)``
+   from a ``Uint8ClampedArray`` backed by a ``SharedArrayBuffer``. In pthreads
+   builds, reuse an existing ``ImageData`` and copy pixels into it with
+   ``imageData.data.set(clampedView)``.
 
 
 .. _embind-val-guide:
@@ -821,9 +1178,6 @@ First consider the JavaScript below, which shows how to use the API:
 
 .. code-block:: javascript
 
-   // Get web audio api context
-   var AudioContext = window.AudioContext || window.webkitAudioContext;
-
    // Got an AudioContext: Create context and OscillatorNode
    var context = new AudioContext();
    var oscillator = context.createOscillator();
@@ -850,10 +1204,6 @@ The code can be transliterated to C++ using ``val``, as shown below:
 
    int main() {
      val AudioContext = val::global("AudioContext");
-     if (!AudioContext.as<bool>()) {
-       printf("No global AudioContext, trying webkitAudioContext\n");
-       AudioContext = val::global("webkitAudioContext");
-     }
 
      printf("Got an AudioContext\n");
      val context = AudioContext.new_();
@@ -871,11 +1221,10 @@ The code can be transliterated to C++ using ``val``, as shown below:
    }
 
 First we use :cpp:func:`~emscripten::val::global` to get the symbol for
-the global ``AudioContext`` object (or ``webkitAudioContext`` if that
-does not exist). We then use :cpp:func:`~emscripten::val::new_` to create
-the context, and from this context we can create an ``oscillator``,
-:cpp:func:`~emscripten::val::set` its properties (again using ``val``)
-and then play the tone.
+the global ``AudioContext`` object.  We then use
+:cpp:func:`~emscripten::val::new_` to create the context, and from this context
+we can create an ``oscillator``, :cpp:func:`~emscripten::val::set` its
+properties (again using ``val``) and then play the tone.
 
 The example can be compiled on the Linux/macOS terminal with::
 
@@ -908,30 +1257,45 @@ Out of the box, *embind* provides converters for many standard C++ types:
 +---------------------+--------------------------------------------------------------------+
 | ``unsigned int``    | Number                                                             |
 +---------------------+--------------------------------------------------------------------+
-| ``long``            | Number                                                             |
+| ``long``            | Number, or BigInt*                                                 |
 +---------------------+--------------------------------------------------------------------+
-| ``unsigned long``   | Number                                                             |
+| ``unsigned long``   | Number, or BigInt*                                                 |
 +---------------------+--------------------------------------------------------------------+
 | ``float``           | Number                                                             |
 +---------------------+--------------------------------------------------------------------+
 | ``double``          | Number                                                             |
 +---------------------+--------------------------------------------------------------------+
+| ``int64_t``         | BigInt**                                                           |
++---------------------+--------------------------------------------------------------------+
+| ``uint64_t``        | BigInt**                                                           |
++---------------------+--------------------------------------------------------------------+
 | ``std::string``     | ArrayBuffer, Uint8Array, Uint8ClampedArray, Int8Array, or String   |
 +---------------------+--------------------------------------------------------------------+
-| ``std::wstring``    | String (UTF-16 code units)                                         |
+| ``std::wstring``    | String (UTF-32 code units, as ``wchar_t`` is 4 bytes)              |
++---------------------+--------------------------------------------------------------------+
+| ``std::u16string``  | String (UTF-16 code units)                                         |
++---------------------+--------------------------------------------------------------------+
+| ``std::u32string``  | String (UTF-32 code units)                                         |
 +---------------------+--------------------------------------------------------------------+
 | ``emscripten::val`` | anything                                                           |
 +---------------------+--------------------------------------------------------------------+
 
+\*BigInt when building for wasm64 (``-m64``), Number otherwise.
+
+\*\*Requires BigInt support, which is enabled by default. It is not available
+when building with Wasm2JS, i.e. with ``-sWASM=0`` or ``-sWASM=2`` (the latter
+disables BigInt support for the whole build, including the Wasm output).
+
 For convenience, *embind* provides factory functions to register
-``std::vector<T>`` (:cpp:func:`register_vector`) and ``std::map<K, V>``
-(:cpp:func:`register_map`) types:
+``std::vector<T, class Allocator=std::allocator<T>>`` (:cpp:func:`register_vector`), ``std::map<K, V, class Compare=std::less<K>, class Allocator=std::allocator<std::pair<const K, V>>>``
+(:cpp:func:`register_map`), and ``std::optional<T>`` (``register_optional``) types:
 
 .. code:: cpp
 
     EMSCRIPTEN_BINDINGS(stl_wrappers) {
         register_vector<int>("VectorInt");
         register_map<int,int>("MapIntInt");
+        register_optional<std::string>();
     }
 
 A full example is shown below:
@@ -941,6 +1305,7 @@ A full example is shown below:
     #include <emscripten/bind.h>
     #include <string>
     #include <vector>
+    #include <optional>
 
     using namespace emscripten;
 
@@ -955,13 +1320,20 @@ A full example is shown below:
       return m;
     }
 
+    std::optional<std::string> returnOptionalData() {
+      return "hello";
+    }
+
     EMSCRIPTEN_BINDINGS(module) {
       function("returnVectorData", &returnVectorData);
       function("returnMapData", &returnMapData);
+      function("returnOptionalData", &returnOptionalData);
 
-      // register bindings for std::vector<int> and std::map<int, std::string>.
+      // register bindings for std::vector<int>, std::map<int, std::string>, and
+      // std::optional<std::string>.
       register_vector<int>("vector<int>");
       register_map<int, std::string>("map<int, string>");
+      register_optional<std::string>();
     }
 
 
@@ -980,9 +1352,12 @@ The following JavaScript can be used to interact with the above C++.
     // push value into vector
     retVector.push_back(12);
 
-    // retrieve value from the vector
-    for (var i = 0; i < retVector.size(); i++) {
-        console.log("Vector Value: ", retVector.get(i));
+    // retrieve a value from the vector
+    console.log("Vector Value at index 0: ", retVector.get(0));
+
+    // iterate over vector
+    for (var value of retVector) {
+        console.log("Vector Value: ", value);
     }
 
     // expand vector size
@@ -1008,6 +1383,103 @@ The following JavaScript can be used to interact with the above C++.
     // reset the value at the given index position
     retMap.set(10, "OtherValue");
 
+    // Optional values will return undefined if there is no value.
+    var optional = Module['returnOptionalData']();
+    if (optional !== undefined) {
+        console.log(optional);
+    }
+
+When passing a ``std::optional<T>`` from JavaScript to C++, ``undefined``
+maps to ``std::nullopt``. Trailing ``std::optional`` parameters of a bound
+function may be omitted entirely when calling it from JavaScript, and
+``std::optional`` fields of a :cpp:class:`value_object` may be left out of the
+JavaScript object:
+
+.. code:: cpp
+
+    void setName(std::string first, std::optional<std::string> last);
+
+    struct Options {
+      int width;
+      std::optional<int> height;
+    };
+
+    EMSCRIPTEN_BINDINGS(optional_args) {
+      register_optional<std::string>();
+      register_optional<int>();
+      function("setName", &setName);
+      value_object<Options>("Options")
+        .field("width", &Options::width)
+        .field("height", &Options::height);
+    }
+
+.. code:: javascript
+
+    Module.setName("Alice");          // last == std::nullopt
+    Module.setName("Alice", "Smith");
+    Module.applyOptions({ width: 100 }); // height == std::nullopt
+
+
+TypeScript Definitions
+======================
+
+Generating
+----------
+
+Embind supports generating TypeScript definition files from :cpp:func:`EMSCRIPTEN_BINDINGS`
+blocks. To generate **.d.ts** files invoke *emcc* with the
+:ref:`--emit-tsd <emcc-emit-tsd>` option::
+
+   emcc -lembind quick_example.cpp --emit-tsd interface.d.ts
+
+Running this command will build the program with an instrumented version of embind
+that is then run in *node* to generate the definition files.
+Not all of embind's features are currently supported, but many of the commonly used
+ones are.  Examples of input and output can be seen in `embind_tsgen.cpp`_ and
+`embind_tsgen.d.ts`_.
+
+Custom ``val`` Definitions
+--------------------------
+
+:cpp:class:`emscripten::val` types are mapped to TypeScript's `any` type by default,
+which does not provide much useful information for API's that consume or
+produce `val` types. To give better type information, custom `val` types can be
+registered using ``EMSCRIPTEN_DECLARE_VAL_TYPE`` in combination with
+``emscripten::register_type``. An example below:
+
+Two registration forms are supported:
+
+* Single parameter: ``register_type<T>(definition)`` — the provided string is inlined
+    everywhere the type appears.
+* Two parameters: ``register_type<T>(name, definition)`` — creates a named TypeScript
+    type alias (``type name = definition;``) and uses ``name`` at call sites.
+
+.. code:: cpp
+
+    EMSCRIPTEN_DECLARE_VAL_TYPE(CallbackType);
+
+    int function_with_callback_param(CallbackType ct) {
+        ct(val("hello"));
+        return 0;
+    }
+
+    EMSCRIPTEN_BINDINGS(custom_val) {
+        function("function_with_callback_param", &function_with_callback_param);
+        register_type<CallbackType>("(message: string) => void");
+
+        // Named alias form (emits: type Callback = (message: string) => void;)
+        register_type<CallbackType>("Callback", "(message: string) => void");
+    }
+
+
+``nonnull`` Pointers
+--------------------
+
+C++ functions that return pointers generate TS definitions with ``<SomeClass> |
+null`` to allow ``nullptr`` by default. If the C++ function is guaranteed to
+return a valid object, then a policy parameter of ``nonnull<ret_val>()`` can be
+added to the function binding to omit ``| null`` from TS. This avoids having to
+handle the ``null`` case in TS.
 
 Performance
 ===========
@@ -1020,8 +1492,8 @@ The call overhead for simple functions has been measured at about 200 ns.
 While there is room for further optimisation, so far its performance in
 real-world applications has proved to be more than acceptable.
 
-.. _Test Suite: https://github.com/emscripten-core/emscripten/tree/main/tests/embind
-.. _Connecting C++ and JavaScript on the Web with Embind: http://chadaustin.me/2014/09/connecting-c-and-javascript-on-the-web-with-embind/
+.. _Test Suite: https://github.com/emscripten-core/emscripten/tree/main/test/embind
+.. _Connecting C++ and JavaScript on the Web with Embind: https://web.archive.org/web/20150523023456/http://chadaustin.me/2014/09/connecting-c-and-javascript-on-the-web-with-embind/
 .. _Boost.Python: http://www.boost.org/doc/libs/1_56_0/libs/python/doc/
 .. _finalizers: http://en.wikipedia.org/wiki/Finalizer
 .. _FinalizationRegistry: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry
@@ -1030,3 +1502,7 @@ real-world applications has proved to be more than acceptable.
 .. _Backbone.js: http://backbonejs.org/#Model-extend
 .. _Web Audio API: https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API
 .. _Making sine, square, sawtooth and triangle waves: http://stuartmemo.com/making-sine-square-sawtooth-and-triangle-waves/
+.. _embind_tsgen.cpp: https://github.com/emscripten-core/emscripten/blob/main/test/other/embind_tsgen.cpp
+.. _embind_tsgen.d.ts: https://github.com/emscripten-core/emscripten/blob/main/test/other/embind_tsgen.d.ts
+.. _Explicit Resource Management: https://tc39.es/proposal-explicit-resource-management/
+.. _browser compatibility table: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using#browser_compatibility

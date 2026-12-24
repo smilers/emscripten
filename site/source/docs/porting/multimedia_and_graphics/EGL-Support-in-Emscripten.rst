@@ -57,7 +57,7 @@ The sequence to clean up at de-initialization is as follows:
 Sample code
 -----------
 
-Example code for using EGL to initialize a WebGL context can be found in the sample applications in the `emscripten/tests/third_party/glbook <https://github.com/emscripten-core/emscripten/tree/main/tests/third_party/glbook>`_ directory, more specifically in the file `esUtil.c <https://github.com/emscripten-core/emscripten/blob/main/tests/third_party/glbook/Common/esUtil.c>`_.
+Example code for using EGL to initialize a WebGL context can be found in the sample applications in the `emscripten/test/third_party/glbook <https://github.com/emscripten-core/emscripten/tree/main/test/third_party/glbook>`_ directory, more specifically in the file `esUtil.c <https://github.com/emscripten-core/emscripten/blob/main/test/third_party/glbook/Common/esUtil.c>`_.
 
 Implementation status and notes
 ===============================
@@ -113,9 +113,9 @@ The following functions are currently not implemented:
 EGL extensions
 --------------
 
-Currently, Emscripten does not implement any extensions in the `EGL Extension Registry <http://www.khronos.org/registry/egl/>`_.
+Currently, Emscripten does not implement any extensions in the `EGL Extension Registry <https://registry.khronos.org/egl/>`_.
 
 EGL-related bugs and todos
 ---------------------------
 
-The `Emscripten issue tracker <https://github.com/emscripten-core/emscripten/issues?labels=EGL&state=open>`_ lists EGL-relates issues using the label EGL. Check that page to report or find issues in Emscripten related to EGL.
+The `Emscripten issue tracker <https://github.com/emscripten-core/emscripten/issues?labels=EGL&state=open>`_ lists EGL-related issues using the label EGL. Check that page to report or find issues in Emscripten related to EGL.

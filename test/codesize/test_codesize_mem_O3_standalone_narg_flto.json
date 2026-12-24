@@ -1,0 +1,23 @@
+{
+  "a.out.js": 3031,
+  "a.out.js.gz": 1524,
+  "a.out.nodebug.wasm": 4293,
+  "a.out.nodebug.wasm.gz": 2144,
+  "total": 7324,
+  "total_gz": 3668,
+  "sent": [
+    "proc_exit"
+  ],
+  "imports": [
+    "wasi_snapshot_preview1.proc_exit"
+  ],
+  "exports": [
+    "_start",
+    "memory"
+  ],
+  "funcs": [
+    "$_start",
+    "$close_file",
+    "$sbrk"
+  ]
+}

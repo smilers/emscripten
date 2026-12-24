@@ -54,10 +54,10 @@ Emscripten tools and dependencies
     `LLVM <http://en.wikipedia.org/wiki/LLVM>`_ is a compiler infrastructure designed to allow optimization of programs written in arbitrary programming languages.
 
   Fastcomp
-    Fastcomp is Emscripten's second compiler core, after the JS compiler and before the new LLVM wasm backend.
+    Fastcomp was Emscripten's second compiler core, after the JS compiler and before the new LLVM Wasm backend.
 
   Binaryen
-    `Binaryen <https://github.com/WebAssembly/binaryen/>`_ is a WebAssembly compiler toolkit, which Emscripten uses to modify and optimize wasm.
+    `Binaryen <https://github.com/WebAssembly/binaryen/>`_ is a WebAssembly compiler toolkit, which Emscripten uses to modify and optimize Wasm.
 
   node.js
     `Node.js <https://nodejs.org/en/>`_ is a cross-platform runtime environment for server-side and networking applications written in JavaScript. Essentially it allows you to run JavaScript applications outside of a browser context.
@@ -71,7 +71,7 @@ Emscripten tools and dependencies
   JavaScript
     `JavaScript <http://en.wikipedia.org/wiki/JavaScript>`_ (`ECMAScript <http://en.wikipedia.org/wiki/ECMAScript>`_) is a programming language that is primarily used as part of a web browser, providing programmatic access to objects within a host environment. With :term:`node.js`, it is also being used in server-side network programming.
 
-    The `asm.js <http://asmjs.org/faq.html>`_ subset of JavaScript is Emscripten's target output language.
+    The `asm.js`_ subset of JavaScript is Emscripten's target output language.
 
   Closure Compiler
     The closure compiler is used to minify Emscripten-generated code at higher optimisations.
@@ -129,3 +129,5 @@ Site / Sphinx
 
   reStructured text
     Markup language used to define content on this site. See the `reStructured text primer <http://sphinx-doc.org/rest.html>`_.
+
+.. _asm.js: https://en.wikipedia.org/wiki/Asm.js

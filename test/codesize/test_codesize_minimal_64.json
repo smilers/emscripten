@@ -1,0 +1,18 @@
+{
+  "a.out.js": 2298,
+  "a.out.js.gz": 1147,
+  "a.out.nodebug.wasm": 64,
+  "a.out.nodebug.wasm.gz": 81,
+  "total": 2362,
+  "total_gz": 1228,
+  "sent": [],
+  "imports": [],
+  "exports": [
+    "a (memory)",
+    "b (add)",
+    "c (global_val)"
+  ],
+  "funcs": [
+    "$add"
+  ]
+}

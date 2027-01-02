@@ -3,118 +3,49 @@
 # University of Illinois/NCSA Open Source License.  Both these licenses can be
 # found in the LICENSE file.
 
+import copy
 import difflib
-import os
-import re
+from typing import Any
 
-from .utils import path_from_root, exit_with_error
-from . import diagnostics
+from . import diagnostics, settings_generated, utils
+from .settings_metadata import INTERNAL_SETTINGS, LEGACY_SETTINGS
+from .utils import exit_with_error
 
-# Subset of settings that take a memory size (i.e. 1Gb, 64kb etc)
-MEM_SIZE_SETTINGS = {
-    'TOTAL_STACK',
-    'INITIAL_MEMORY',
-    'MEMORY_GROWTH_LINEAR_STEP',
-    'MEMORY_GROWTH_GEOMETRIC_CAP',
-    'GL_MAX_TEMP_BUFFER_SIZE',
-    'MAXIMUM_MEMORY',
-    'DEFAULT_PTHREAD_STACK_SIZE'
-}
+user_settings: dict[str, str] = {}
 
-PORTS_SETTINGS = {
-    # All port-related settings are valid at compile time
-    'USE_SDL',
-    'USE_LIBPNG',
-    'USE_BULLET',
-    'USE_ZLIB',
-    'USE_BZIP2',
-    'USE_VORBIS',
-    'USE_COCOS2D',
-    'USE_ICU',
-    'USE_MODPLUG',
-    'USE_SDL_MIXER',
-    'USE_SDL_IMAGE',
-    'USE_SDL_TTF',
-    'USE_SDL_NET',
-    'USE_SDL_GFX',
-    'USE_LIBJPEG',
-    'USE_OGG',
-    'USE_REGAL',
-    'USE_BOOST_HEADERS',
-    'USE_HARFBUZZ',
-    'USE_MPG123',
-    'USE_GIFLIB',
-    'USE_FREETYPE',
-    'SDL2_MIXER_FORMATS',
-    'SDL2_IMAGE_FORMATS',
-}
 
-# Subset of settings that apply at compile time.
-# (Keep in sync with [compile] comments in settings.js)
-COMPILE_TIME_SETTINGS = {
-    'MEMORY64',
-    'INLINING_LIMIT',
-    'DISABLE_EXCEPTION_CATCHING',
-    'DISABLE_EXCEPTION_THROWING',
-    'MAIN_MODULE',
-    'SIDE_MODULE',
-    'RELOCATABLE',
-    'STRICT',
-    'EMSCRIPTEN_TRACING',
-    'USE_PTHREADS',
-    'SHARED_MEMORY',
-    'SUPPORT_LONGJMP',
-    'DEFAULT_TO_CXX',
-    'WASM_OBJECT_FILES',
-    'WASM_WORKERS',
-
-    # Internal settings used during compilation
-    'EXCEPTION_CATCHING_ALLOWED',
-    'EXCEPTION_HANDLING',
-    'LTO',
-    'OPT_LEVEL',
-    'DEBUG_LEVEL',
-
-    # This is legacy setting that we happen to handle very early on
-    'RUNTIME_LINKED_LIBS',
-    # TODO: should not be here
-    'AUTO_ARCHIVE_INDEXES',
-    'DEFAULT_LIBRARY_FUNCS_TO_INCLUDE',
-}.union(PORTS_SETTINGS)
+def default_setting(name, new_default):
+  if name not in user_settings:
+    setattr(settings, name, new_default)
 
 
 class SettingsManager:
-  attrs = {}
-  allowed_settings = set()
-  legacy_settings = {}
-  alt_names = {}
-  internal_settings = set()
+  attrs: dict[str, Any] = {}
+  defaults: dict[str, Any] = {}
+  types: dict[str, Any] = {}
+  allowed_settings: set[str] = set()
+  legacy_settings: dict[str, tuple] = {}
+  alt_names: dict[str, str] = {}
+  internal_settings: set[str] = set()
 
   def __init__(self):
     self.attrs.clear()
     self.legacy_settings.clear()
+    self.defaults.clear()
     self.alt_names.clear()
     self.internal_settings.clear()
     self.allowed_settings.clear()
 
-    # Load the JS defaults into python.
-    def read_js_settings(filename, attrs):
-      with open(filename) as fh:
-        settings = fh.read().replace('//', '#')
-      settings = re.sub(r'var ([\w\d]+)', r'attrs["\1"]', settings)
-      exec(settings, {'attrs': attrs})
-
-    internal_attrs = {}
-    read_js_settings(path_from_root('src/settings.js'), self.attrs)
-    read_js_settings(path_from_root('src/settings_internal.js'), internal_attrs)
+    self.attrs.update(copy.deepcopy(settings_generated.PUBLIC_DEFAULTS))
+    internal_attrs = copy.deepcopy(settings_generated.INTERNAL_DEFAULTS)
     self.attrs.update(internal_attrs)
+    self.infer_types()
 
-    if 'EMCC_STRICT' in os.environ:
-      self.attrs['STRICT'] = int(os.environ.get('EMCC_STRICT'))
+    strict_override = utils.get_env_bool('EMCC_STRICT')
 
-    # Special handling for LEGACY_SETTINGS.  See src/setting.js for more
-    # details
-    for legacy in self.attrs['LEGACY_SETTINGS']:
+    # Special handling for LEGACY_SETTINGS.  See tools/settings.py and
+    # src/settings.toml for more details.
+    for legacy in LEGACY_SETTINGS:
       if len(legacy) == 2:
         name, new_name = legacy
         self.legacy_settings[name] = (None, 'setting renamed to ' + new_name)
@@ -125,14 +56,36 @@ class SettingsManager:
         name, fixed_values, err = legacy
         self.legacy_settings[name] = (fixed_values, err)
         default_value = fixed_values[0]
-      assert name not in self.attrs, 'legacy setting (%s) cannot also be a regular setting' % name
-      if not self.attrs['STRICT']:
+      assert name not in self.attrs, f'legacy setting ({name}) cannot also be a regular setting'
+      if not strict_override:
         self.attrs[name] = default_value
 
     self.internal_settings.update(internal_attrs.keys())
+    # Stash a deep copy of all settings in self.defaults.  This allows us to detect which settings
+    # have local mods.
+    self.defaults.update(copy.deepcopy(self.attrs))
+
+    if strict_override:
+      self.attrs['STRICT'] = strict_override
+
+  def infer_types(self):
+    for key, value in self.attrs.items():
+      self.types[key] = type(value)
 
   def dict(self):
     return self.attrs
+
+  def external_dict(self, skip_keys={}): # ruff: ignore[mutable-argument-default]
+    external_settings = {}
+    for key, value in self.dict().items():
+      if value != self.defaults.get(key) and key not in INTERNAL_SETTINGS and key not in skip_keys:
+        external_settings[key] = value # ruff: ignore[manual-dict-comprehension]
+    if not self.attrs['STRICT']:
+      # When not running in strict mode we also externalize all legacy settings
+      # (Since the external tools do process LEGACY_SETTINGS themselves)
+      for key in self.legacy_settings:
+        external_settings[key] = self.attrs[key]
+    return external_settings
 
   def keys(self):
     return self.attrs.keys()
@@ -166,32 +119,55 @@ class SettingsManager:
         exit_with_error('legacy setting used in strict mode: %s', name)
       fixed_values, error_message = self.legacy_settings[name]
       if fixed_values and value not in fixed_values:
-        exit_with_error('Invalid command line option -s ' + name + '=' + str(value) + ': ' + error_message)
+        exit_with_error(f'invalid command line setting `-s{name}={value}`: {error_message}')
       diagnostics.warning('legacy-settings', 'use of legacy setting: %s (%s)', name, error_message)
 
-    if name in self.alt_names:
+    if name in self.alt_names and not self.attrs['STRICT']:
       alt_name = self.alt_names[name]
       self.attrs[alt_name] = value
 
     if name not in self.attrs:
-      msg = "Attempt to set a non-existent setting: '%s'\n" % name
+      msg = f"Attempt to set a non-existent setting: '{name}'\n"
       valid_keys = set(self.attrs.keys()).difference(self.internal_settings)
       suggestions = difflib.get_close_matches(name, valid_keys)
       suggestions = [s for s in suggestions if s not in self.legacy_settings]
       suggestions = ', '.join(suggestions)
       if suggestions:
-        msg += ' - did you mean one of %s?\n' % suggestions
+        msg += f' - did you mean one of {suggestions}?\n'
       msg += " - perhaps a typo in emcc's  -sX=Y  notation?\n"
-      msg += ' - (see src/settings.js for valid values)'
+      msg += ' - (see --help for more info)'
       exit_with_error(msg)
 
+    self.check_type(name, value)
     self.attrs[name] = value
+
+  def check_type(self, name, value):
+    # These settings have a variable type so cannot be easily type checked.
+    if name in {'EXECUTABLE', 'SUPPORT_LONGJMP', 'PTHREAD_POOL_SIZE', 'SEPARATE_DWARF', 'LTO', 'MODULARIZE'}:
+      return
+    expected_type = self.types.get(name)
+    if not expected_type:
+      return
+    # Allow integers 1 and 0 for type `bool`
+    if expected_type is bool and type(value) is not list:
+      if value in {1, 0}:
+        value = bool(value)
+      if value in {'True', 'False', 'true', 'false'}:
+        exit_with_error(f'attempt to set `{name}` to `{value}`; use 1/0 to set boolean settings')
+    if type(value) is not expected_type:
+      exit_with_error(f'setting `{name}` expects `{expected_type.__name__}` but got `{type(value).__name__}`')
 
   def __getitem__(self, key):
     return self.attrs[key]
 
   def __setitem__(self, key, value):
     self.attrs[key] = value
+
+  def backup(self):
+    return copy.deepcopy(self.attrs)
+
+  def restore(self, previous):
+    self.attrs.update(previous)
 
 
 settings = SettingsManager()

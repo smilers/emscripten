@@ -1,0 +1,7 @@
+
+This contains mimalloc d152301e379fd5040408a9a1f60b4b0db9811ab4 (v3.7.2) with
+Emscripten-specific changes.
+
+Origin: https://github.com/microsoft/mimalloc
+
+For the Emscripten port design see src/prim/emscripten/prim.c
